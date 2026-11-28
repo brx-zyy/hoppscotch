@@ -1,6 +1,7 @@
 import { Test, TestingModule } from '@nestjs/testing';
 import { INestApplication } from '@nestjs/common';
 import { GraphQLModule, GqlExecutionContext } from '@nestjs/graphql';
+import { ThrottlerModule } from '@nestjs/throttler';
 import { ApolloDriver, ApolloDriverConfig } from '@nestjs/apollo';
 import * as request from 'supertest';
 import { mockDeep } from 'jest-mock-extended';
@@ -28,6 +29,7 @@ describe('GraphQL cross-team collection export authorization', () => {
   beforeAll(async () => {
     const moduleFixture: TestingModule = await Test.createTestingModule({
       imports: [
+        ThrottlerModule.forRoot([{ ttl: 60_000, limit: 100 }]),
         GraphQLModule.forRoot<ApolloDriverConfig>({
           driver: ApolloDriver,
           autoSchemaFile: true,
@@ -47,7 +49,6 @@ describe('GraphQL cross-team collection export authorization', () => {
             },
           },
         },
-        { provide: GqlThrottlerGuard, useValue: { canActivate: () => true } },
         {
           provide: TeamCollectionService,
           useFactory: () =>
