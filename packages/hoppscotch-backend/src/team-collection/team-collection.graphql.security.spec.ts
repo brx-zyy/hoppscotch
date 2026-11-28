@@ -3,14 +3,13 @@ import { INestApplication } from '@nestjs/common';
 import { GraphQLModule, GqlExecutionContext } from '@nestjs/graphql';
 import { ThrottlerModule } from '@nestjs/throttler';
 import { ApolloDriver, ApolloDriverConfig } from '@nestjs/apollo';
-import * as request from 'supertest';
+import request from 'supertest';
 import { mockDeep } from 'jest-mock-extended';
 import { PrismaService } from 'src/prisma/prisma.service';
 import { PubSubService } from 'src/pubsub/pubsub.service';
 import { TeamService } from 'src/team/team.service';
 import { GqlAuthGuard } from 'src/guards/gql-auth.guard';
 import { GqlTeamMemberGuard } from 'src/team/guards/gql-team-member.guard';
-import { GqlThrottlerGuard } from 'src/guards/gql-throttler.guard';
 import { TeamCollectionResolver } from './team-collection.resolver';
 import { TeamCollectionService } from './team-collection.service';
 
