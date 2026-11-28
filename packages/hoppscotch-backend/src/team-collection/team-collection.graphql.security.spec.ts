@@ -41,7 +41,9 @@ describe('GraphQL cross-team collection export authorization', () => {
         GraphQLModule.forRoot<ApolloDriverConfig>({
           driver: ApolloDriver,
           autoSchemaFile: true,
-          context: ({ req }) => ({ req }),
+          context: ({ req }) => ({
+            req: Object.assign(req, { user: { uid: 'user-team-a' } }),
+          }),
         }),
       ],
       providers: [
@@ -143,7 +145,7 @@ describe('GraphQL cross-team collection export authorization', () => {
       .expect(200);
 
     expect(response.body.errors).toBeDefined();
-    expect(response.body.data.exportCollectionToJSON).toBeNull();
+    expect(response.body.data).toBeNull();
     expect(prisma.teamCollection.findUniqueOrThrow).not.toHaveBeenCalled();
   });
 });
