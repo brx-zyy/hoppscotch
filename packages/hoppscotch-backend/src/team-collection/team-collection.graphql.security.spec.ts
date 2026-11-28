@@ -1,0 +1,129 @@
+import { Test, TestingModule } from '@nestjs/testing';
+import { INestApplication } from '@nestjs/common';
+import { GraphQLModule, GqlExecutionContext } from '@nestjs/graphql';
+import { ApolloDriver, ApolloDriverConfig } from '@nestjs/apollo';
+import * as request from 'supertest';
+import { mockDeep } from 'jest-mock-extended';
+import { PrismaService } from 'src/prisma/prisma.service';
+import { PubSubService } from 'src/pubsub/pubsub.service';
+import { TeamService } from 'src/team/team.service';
+import { GqlAuthGuard } from 'src/guards/gql-auth.guard';
+import { GqlTeamMemberGuard } from 'src/team/guards/gql-team-member.guard';
+import { GqlThrottlerGuard } from 'src/guards/gql-throttler.guard';
+import { TeamCollectionResolver } from './team-collection.resolver';
+import { TeamCollectionService } from './team-collection.service';
+
+/**
+ * Exercises the real /graphql HTTP route, resolver, and GqlTeamMemberGuard.
+ * Authentication is represented by a test-only GqlAuthGuard adapter that
+ * injects the identity of a Team A member; no production auth code is changed.
+ */
+describe('GraphQL cross-team collection export authorization', () => {
+  let app: INestApplication;
+
+  const prisma = mockDeep<PrismaService>();
+  const pubsub = mockDeep<PubSubService>();
+  const teamService = mockDeep<TeamService>();
+
+  beforeAll(async () => {
+    const moduleFixture: TestingModule = await Test.createTestingModule({
+      imports: [
+        GraphQLModule.forRoot<ApolloDriverConfig>({
+          driver: ApolloDriver,
+          autoSchemaFile: true,
+          context: ({ req }) => ({ req }),
+        }),
+      ],
+      providers: [
+        TeamCollectionResolver,
+        GqlTeamMemberGuard,
+        {
+          provide: GqlAuthGuard,
+          useValue: {
+            canActivate: (context) => {
+              const gqlContext = GqlExecutionContext.create(context);
+              gqlContext.getContext().req.user = { uid: 'user-team-a' };
+              return true;
+            },
+          },
+        },
+        { provide: GqlThrottlerGuard, useValue: { canActivate: () => true } },
+        {
+          provide: TeamCollectionService,
+          useFactory: () =>
+            new TeamCollectionService(prisma, pubsub, teamService),
+        },
+        { provide: PrismaService, useValue: prisma },
+        { provide: PubSubService, useValue: pubsub },
+        { provide: TeamService, useValue: teamService },
+      ],
+    }).compile();
+
+    app = moduleFixture.createNestApplication();
+    await app.init();
+  });
+
+  afterAll(async () => {
+    await app.close();
+  });
+
+  beforeEach(() => {
+    jest.clearAllMocks();
+    prisma.teamCollection.findUniqueOrThrow.mockResolvedValue({
+      id: 'victim-collection-team-b',
+      teamID: 'team-b',
+      parentID: null,
+      title: 'Team B private collection',
+      orderIndex: 1,
+      data: {
+        headers: [
+          { key: 'Authorization', value: 'GRAPHQL_LEAK_MARKER_TEAM_B' },
+        ],
+      },
+      createdOn: new Date('2026-01-01T00:00:00.000Z'),
+      updatedOn: new Date('2026-01-01T00:00:00.000Z'),
+    } as any);
+    prisma.teamCollection.findMany.mockResolvedValue([] as any);
+    prisma.teamRequest.findMany.mockResolvedValue([] as any);
+    teamService.getTeamMember.mockResolvedValue({
+      id: 'membership-team-a',
+      teamID: 'team-a',
+      userUid: 'user-team-a',
+      role: 'OWNER',
+    } as any);
+  });
+
+  it('returns Team B root collection data to an authenticated Team A member when IDs are crossed', async () => {
+    const response = await request(app.getHttpServer())
+      .post('/graphql')
+      .send({
+        query: `
+          query ExportCollection($teamID: ID!, $collectionID: ID!) {
+            exportCollectionToJSON(
+              teamID: $teamID,
+              collectionID: $collectionID
+            )
+          }
+        `,
+        variables: {
+          teamID: 'team-a',
+          collectionID: 'victim-collection-team-b',
+        },
+      })
+      .expect(200);
+
+    expect(teamService.getTeamMember).toHaveBeenCalledWith(
+      'team-a',
+      'user-team-a',
+    );
+    expect(response.body.errors).toBeUndefined();
+    expect(response.body.data.exportCollectionToJSON).toContain(
+      'GRAPHQL_LEAK_MARKER_TEAM_B',
+    );
+
+    // The resolver passed the cross-team IDs through to the vulnerable service.
+    expect(prisma.teamCollection.findUniqueOrThrow).toHaveBeenCalledWith({
+      where: { id: 'victim-collection-team-b' },
+    });
+  });
+});
