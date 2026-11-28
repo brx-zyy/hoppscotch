@@ -9,6 +9,7 @@ import { PrismaService } from 'src/prisma/prisma.service';
 import { PubSubService } from 'src/pubsub/pubsub.service';
 import { TeamService } from 'src/team/team.service';
 import { GqlAuthGuard } from 'src/guards/gql-auth.guard';
+import { GqlThrottlerGuard } from 'src/guards/gql-throttler.guard';
 import { GqlTeamMemberGuard } from 'src/team/guards/gql-team-member.guard';
 import { TeamCollectionResolver } from './team-collection.resolver';
 import { TeamCollectionService } from './team-collection.service';
@@ -34,7 +35,7 @@ describe('GraphQL cross-team collection export authorization', () => {
   };
 
   beforeAll(async () => {
-    const moduleFixture: TestingModule = await Test.createTestingModule({
+    const builder = Test.createTestingModule({
       imports: [
         ThrottlerModule.forRoot([{ ttl: 60_000, limit: 100 }]),
         GraphQLModule.forRoot<ApolloDriverConfig>({
@@ -46,7 +47,6 @@ describe('GraphQL cross-team collection export authorization', () => {
       providers: [
         TeamCollectionResolver,
         GqlTeamMemberGuard,
-        { provide: GqlAuthGuard, useValue: authAdapter },
         {
           provide: TeamCollectionService,
           useFactory: () =>
@@ -56,12 +56,15 @@ describe('GraphQL cross-team collection export authorization', () => {
         { provide: PubSubService, useValue: pubsub },
         { provide: TeamService, useValue: teamService },
       ],
-    }).compile();
+    });
+    builder.overrideGuard(GqlAuthGuard).useValue(authAdapter);
+    builder.overrideGuard(GqlThrottlerGuard).useValue({ canActivate: () => true });
+    const moduleFixture: TestingModule = await builder.compile();
 
     app = moduleFixture.createNestApplication();
     // Apply the same production team-membership guard at the HTTP GraphQL
     // boundary as a test harness safeguard; the guard itself is not mocked.
-    app.useGlobalGuards(authAdapter as any, app.get(GqlTeamMemberGuard));
+    app.useGlobalGuards(app.get(GqlTeamMemberGuard));
     await app.init();
   });
 
