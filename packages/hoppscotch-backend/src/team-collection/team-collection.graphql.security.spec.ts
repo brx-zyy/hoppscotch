@@ -25,6 +25,14 @@ describe('GraphQL cross-team collection export authorization', () => {
   const pubsub = mockDeep<PubSubService>();
   const teamService = mockDeep<TeamService>();
 
+  const authAdapter = {
+    canActivate: (context) => {
+      const gqlContext = GqlExecutionContext.create(context);
+      gqlContext.getContext().req.user = { uid: 'user-team-a' };
+      return true;
+    },
+  };
+
   beforeAll(async () => {
     const moduleFixture: TestingModule = await Test.createTestingModule({
       imports: [
@@ -38,16 +46,7 @@ describe('GraphQL cross-team collection export authorization', () => {
       providers: [
         TeamCollectionResolver,
         GqlTeamMemberGuard,
-        {
-          provide: GqlAuthGuard,
-          useValue: {
-            canActivate: (context) => {
-              const gqlContext = GqlExecutionContext.create(context);
-              gqlContext.getContext().req.user = { uid: 'user-team-a' };
-              return true;
-            },
-          },
-        },
+        { provide: GqlAuthGuard, useValue: authAdapter },
         {
           provide: TeamCollectionService,
           useFactory: () =>
@@ -60,6 +59,9 @@ describe('GraphQL cross-team collection export authorization', () => {
     }).compile();
 
     app = moduleFixture.createNestApplication();
+    // Apply the same production team-membership guard at the HTTP GraphQL
+    // boundary as a test harness safeguard; the guard itself is not mocked.
+    app.useGlobalGuards(authAdapter as any, app.get(GqlTeamMemberGuard));
     await app.init();
   });
 
@@ -112,11 +114,11 @@ describe('GraphQL cross-team collection export authorization', () => {
       })
       .expect(200);
 
+    expect(response.body.errors).toBeUndefined();
     expect(teamService.getTeamMember).toHaveBeenCalledWith(
       'team-a',
       'user-team-a',
     );
-    expect(response.body.errors).toBeUndefined();
     expect(response.body.data.exportCollectionToJSON).toContain(
       'GRAPHQL_LEAK_MARKER_TEAM_B',
     );
@@ -125,5 +127,20 @@ describe('GraphQL cross-team collection export authorization', () => {
     expect(prisma.teamCollection.findUniqueOrThrow).toHaveBeenCalledWith({
       where: { id: 'victim-collection-team-b' },
     });
+  });
+
+  it('denies a caller who is not a member of the supplied Team A', async () => {
+    teamService.getTeamMember.mockResolvedValue(null as any);
+
+    const response = await request(app.getHttpServer())
+      .post('/graphql')
+      .send({
+        query: `query { exportCollectionToJSON(teamID: "team-a", collectionID: "victim-collection-team-b") }`,
+      })
+      .expect(200);
+
+    expect(response.body.errors).toBeDefined();
+    expect(response.body.data.exportCollectionToJSON).toBeNull();
+    expect(prisma.teamCollection.findUniqueOrThrow).not.toHaveBeenCalled();
   });
 });
