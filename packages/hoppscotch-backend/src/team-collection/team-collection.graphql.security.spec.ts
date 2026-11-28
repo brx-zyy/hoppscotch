@@ -64,9 +64,6 @@ describe('GraphQL cross-team collection export authorization', () => {
     const moduleFixture: TestingModule = await builder.compile();
 
     app = moduleFixture.createNestApplication();
-    // Apply the same production team-membership guard at the HTTP GraphQL
-    // boundary as a test harness safeguard; the guard itself is not mocked.
-    app.useGlobalGuards(app.get(GqlTeamMemberGuard));
     await app.init();
   });
 
